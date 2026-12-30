@@ -658,6 +658,10 @@ LUA_API int lua_resume (lua_State *L, lua_State *from, int nargs) {
   L->nCcalls = (from) ? from->nCcalls + 1 : 1;
   if (L->nCcalls >= LUAI_MAXCCALLS)
     return resume_error(L, "C stack overflow", nargs);
+  /* the extra space was only initialized when the thread was created;
+     sync it with the resuming thread, as it may have changed since then */
+  if (from)
+    memcpy(lua_getextraspace(L), lua_getextraspace(from), LUA_EXTRASPACE);
   luai_userstateresume(L, nargs);
   L->nny = 0;  /* allow yields */
   api_checknelems(L, (L->status == LUA_OK) ? nargs + 1 : nargs);
