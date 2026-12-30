@@ -52,7 +52,30 @@
 */
 #if !defined(LUAI_THROW)				/* { */
 
-#if defined(__cplusplus) && !defined(LUA_USE_LONGJMP)	/* { */
+#if defined(__cplusplus) && !defined(LUA_USE_LONGJMP) && \
+    defined(_MSC_VER) && defined(_M_X64) && !defined(_M_ARM64EC)	/* { */
+
+/*
+** C++ exceptions for errors, non-unwinding longjmp for yields.
+** Errors can be raised below C++ frames that own objects, so they must
+** unwind the stack. A yield normally discards only Lua's own C frames (it
+** is rejected if there is a lua_call/lua_pcall in between), so it can skip
+** the unwind, which is ~20x faster than a throw.
+** Clearing 'Frame' makes the MSVC x64 longjmp restore the saved registers
+** directly instead of calling RtlUnwindEx.
+** NOTE: C++ functions must not call lua_yield[k], or lua_callk/lua_pcallk
+** with a continuation, while objects with destructors are alive in their
+** frame; those destructors will NOT run if the coroutine yields!
+*/
+#define LUAI_THROW(L,c) \
+	{ if ((c)->status == LUA_YIELD) longjmp((c)->b, 1); else throw(c); }
+#define LUAI_TRY(L,c,a) \
+	if (setjmp((c)->b) == 0) { \
+	  ((_JUMP_BUFFER *)&(c)->b)->Frame = 0; \
+	  try { a } catch(...) { if ((c)->status == 0) (c)->status = -1; } }
+#define luai_jmpbuf		jmp_buf
+
+#elif defined(__cplusplus) && !defined(LUA_USE_LONGJMP)	/* }{ */
 
 /* C++ exceptions */
 #define LUAI_THROW(L,c)		throw(c)
