@@ -385,6 +385,14 @@ typedef void* (*lua_CppCanonicalize) (lua_State* L, void* val);
 LUA_API void (lua_setup_cppobjects)(lua_State* L, lua_CppAlloc alloc, lua_CppFree free,
     lua_CppGetLightMetatable getlightmeta, lua_CppGetMetatable getmeta, lua_CppFinalize finalize, lua_CppCanonicalize canonicalize);
 
+/*
+** Optional; lets the VM look up the metatable of light C++ objects without
+** calling 'getlightmeta'. The metatable tag is in the low 7 bits of the extra
+** data of the object. Must be called after 'lua_setup_cppobjects'; the array
+** must hold the metatables that 'getlightmeta' returns and must outlive the state.
+*/
+LUA_API void (lua_setup_cppmetatables)(lua_State* L, struct CMetatable* const* metatables, unsigned int count);
+
 LUA_API struct CMetatable* (lua_alloc_cmetatable)(lua_State* L);
 LUA_API void (lua_cmetatable_set)(lua_State* L, CMetatable* mt, int index, lua_CFunction func);
 LUA_API lua_CFunction (lua_cmetatable_get)(lua_State* L, CMetatable* mt, int index);

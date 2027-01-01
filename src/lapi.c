@@ -155,6 +155,15 @@ LUA_API void (lua_setup_cppobjects)(lua_State* L, lua_CppAlloc alloc, lua_CppFre
 }
 
 
+LUA_API void (lua_setup_cppmetatables)(lua_State* L, struct CMetatable* const* metatables, unsigned int count) {
+    lua_lock(L);
+    L->l_G->cppMetatables = metatables;
+    L->l_G->cppNumMetatables = count;
+    L->l_G->cppMetatablesOwner = L->l_G->cppGetLightMetatable;
+    lua_unlock(L);
+}
+
+
 LUA_API struct CMetatable* (lua_alloc_cmetatable)(lua_State* L) {
     lua_lock(L);
     CMetatable* mt = luaM_new(L, CMetatable);

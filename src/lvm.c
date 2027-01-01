@@ -18,6 +18,7 @@
 
 #include "lua.h"
 
+#include "lapi.h"
 #include "ldebug.h"
 #include "ldo.h"
 #include "lfunc.h"
@@ -29,6 +30,13 @@
 #include "ltable.h"
 #include "ltm.h"
 #include "lvm.h"
+
+
+#if defined(_MSC_VER)
+#define l_forceinline	__forceinline
+#else
+#define l_forceinline	inline
+#endif
 
 
 /* limit for table tag-method chains (to avoid loops) */
@@ -153,6 +161,80 @@ static int forlimit (const TValue *obj, lua_Integer *p, lua_Integer step,
 
 
 /*
+** Equivalent to 'luaT_gettmbyobj', but avoids calling the metatable getter
+** for light C++ objects if 'lua_setup_cppmetatables' was used. The array is
+** ignored if the getter was replaced since then.
+*/
+static l_forceinline const TValue *getcppTM (lua_State *L, const TValue *o,
+                                             TMS event) {
+  global_State *g = G(L);
+  unsigned int tag = cast(unsigned int, valextra(o)) & 0x7f;
+  if (ttislightcppobject(o) && tag < g->cppNumMetatables &&
+      g->cppMetatablesOwner == g->cppGetLightMetatable &&
+      g->cppMetatables[tag] != NULL)
+    return &g->cppMetatables[tag]->funcs[event];
+  return luaT_gettmbyobj(L, o, event);
+}
+
+
+/*
+** Fast path of 'luaT_callTM' for metamethods of light C++ objects. Handles
+** only the common case (light C function called from Lua code, no hooks, no
+** stack reallocation); returns 0 without doing anything otherwise.
+** Must be kept equivalent to luaD_call + luaD_precall + luaD_poscall.
+*/
+static l_forceinline int callcppTM (lua_State *L, const TValue *f,
+                                    const TValue *p1, const TValue *p2, TValue *p3, int hasres) {
+  CallInfo *ci = L->ci;
+  CallInfo *nci;
+  StkId func = L->top;
+  ptrdiff_t result = savestack(L, p3);
+  int n;
+  if (!ttislcf(f) || !isLua(ci) || L->hookmask ||
+      L->stack_last - func <= LUA_MINSTACK + 4 ||
+      L->nCcalls >= LUAI_MAXCCALLS - 1)
+    return 0;
+  setobj2s(L, func, f);  /* push function */
+  setobj2s(L, func + 1, p1);  /* 1st argument */
+  setobj2s(L, func + 2, p2);  /* 2nd argument */
+  L->top = func + 3;
+  if (!hasres)  /* no result? 'p3' is third argument */
+    setobj2s(L, L->top++, p3);  /* 3rd argument */
+  L->nCcalls++;
+  condmovestack(L, ptrdiff_t t = savestack(L, func), func = restorestack(L, t));
+  nci = ci->next ? ci->next : luaE_extendCI(L);
+  nci->nresults = hasres;
+  nci->func = func;
+  nci->top = L->top + LUA_MINSTACK;
+  lua_assert(nci->top <= L->stack_last);
+  nci->callstatus = 0;
+  L->ci = nci;
+  lua_unlock(L);
+  n = (*fvalue(func))(L);  /* do the actual call */
+  lua_lock(L);
+  api_checknelems(L, n);
+  if (L->hookmask) {  /* hook was installed during the call? */
+    luaD_poscall(L, nci, L->top - n, n);
+    if (hasres) {
+      p3 = restorestack(L, result);
+      setobjs2s(L, p3, --L->top);
+    }
+  }
+  else {
+    L->ci = ci;  /* back to caller */
+    if (hasres) {  /* move result directly to its place */
+      p3 = restorestack(L, result);
+      if (n == 0) { setnilvalue(p3); }
+      else { setobjs2s(L, p3, L->top - n); }
+    }
+    L->top = nci->func;
+  }
+  L->nCcalls--;
+  return 1;
+}
+
+
+/*
 ** Finish the table access 'val = t[key]'.
 ** if 'slot' is NULL, 't' is not a table; otherwise, 'slot' points to
 ** t[k] entry (which must be nil).
@@ -164,7 +246,7 @@ void luaV_finishget (lua_State *L, const TValue *t, TValue *key, StkId val,
   for (loop = 0; loop < MAXTAGLOOP; loop++) {
     if (slot == NULL) {  /* 't' is not a table? */
       lua_assert(!ttistable(t));
-      tm = luaT_gettmbyobj(L, t, TM_INDEX);
+      tm = getcppTM(L, t, TM_INDEX);
       if (ttisnil(tm))
         luaG_typeerror(L, t, "index");  /* no metamethod */
       /* else will try the metamethod */
@@ -179,7 +261,8 @@ void luaV_finishget (lua_State *L, const TValue *t, TValue *key, StkId val,
       /* else will try the metamethod */
     }
     if (ttisfunction(tm)) {  /* is metamethod a function? */
-      luaT_callTM(L, tm, t, key, val, 1);  /* call it */
+      if (!ttislightcppobject(t) || !callcppTM(L, tm, t, key, val, 1))
+        luaT_callTM(L, tm, t, key, val, 1);  /* call it */
       return;
     }
     t = tm;  /* else try to access 'tm[key]' */
@@ -221,12 +304,13 @@ void luaV_finishset (lua_State *L, const TValue *t, TValue *key,
       /* else will try the metamethod */
     }
     else {  /* not a table; check metamethod */
-      if (ttisnil(tm = luaT_gettmbyobj(L, t, TM_NEWINDEX)))
+      if (ttisnil(tm = getcppTM(L, t, TM_NEWINDEX)))
         luaG_typeerror(L, t, "index");
     }
     /* try the metamethod */
     if (ttisfunction(tm)) {
-      luaT_callTM(L, tm, t, key, val, 0);
+      if (!ttislightcppobject(t) || !callcppTM(L, tm, t, key, val, 0))
+        luaT_callTM(L, tm, t, key, val, 0);
       return;
     }
     t = tm;  /* else repeat assignment over 'tm' */

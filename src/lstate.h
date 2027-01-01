@@ -179,6 +179,14 @@ typedef struct global_State {
   TString *tmname[TM_N];  /* array with tag-method names */
   struct Table *mt[LUA_NUMTAGS];  /* metatables for basic types */
   TString *strcache[STRCACHE_N][STRCACHE_M];  /* cache for strings in API */
+  /*
+  ** Extensions. External code built with an older runtime may access this
+  ** struct, so only append fields here and never reorder the ones above.
+  */
+  struct CMetatable *const *cppMetatables;  /* light C++ metatables by tag */
+  unsigned int cppNumMetatables;  /* size of 'cppMetatables' */
+  lua_CppGetLightMetatable cppMetatablesOwner;  /* getter that 'cppMetatables'
+                                                   is equivalent to */
 } global_State;
 
 

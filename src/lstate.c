@@ -331,6 +331,9 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
 
   g->cppGetMetatable = NULL;
   g->cppGetLightMetatable = NULL;
+  g->cppMetatables = NULL;
+  g->cppNumMetatables = 0;
+  g->cppMetatablesOwner = NULL;
   g->cppAlloc = NULL;
   g->cppFree = NULL;
   g->cppFinalize = NULL;
